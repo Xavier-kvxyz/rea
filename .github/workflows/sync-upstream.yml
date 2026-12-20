@@ -2,40 +2,54 @@ name: Scheduled Sync
 
 on:
   schedule:
-    - cron: '0 0 * * *' # 每天 UTC 00:00（北京时间 08:00）自动同步
-  workflow_dispatch:    # 保留网页端手动触发按钮
+    - cron: '0 0 * * *' # 每天北京时间 08:00
+  workflow_dispatch:
 
 permissions:
-  contents: write       # 允许 Actions 把合并结果推送到你的仓库
+  contents: write
 
 jobs:
   sync_latest_from_upstream:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout target repo
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # 自动检出当前默认分支并拉取完整历史
+          fetch-depth: 0
 
       - name: Sync from Upstream
         env:
-          UPSTREAM_REPO: https://github.com/morluto/rea.git # ← 以后换仓库只改这一行
+          UPSTREAM_REPO: https://github.com/morluto/rea.git
         run: |
           set -e
-          git config --global user.name 'github-actions[bot]'
-          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
           git remote remove upstream 2>/dev/null || true
           git remote add upstream "$UPSTREAM_REPO"
 
-          # 自动识别上游仓库默认分支（不用管是 main 还是 master）
-          DEFAULT_BRANCH=$(git ls-remote --symref upstream HEAD | awk '/^ref:/ {sub(/refs\/heads\//, "", $2); print $2}')
+          # 自动识别上游默认分支
+          DEFAULT_BRANCH=$(git ls-remote --symref upstream HEAD |
+            awk '/^ref:/ {sub(/^refs\/heads\//, "", $2); print $2}')
+
+          if [ -z "$DEFAULT_BRANCH" ]; then
+            echo "无法识别上游默认分支，请检查仓库地址"
+            exit 1
+          fi
+
           echo "上游默认分支: $DEFAULT_BRANCH"
 
+          # 获取上游最新代码
           git fetch upstream "$DEFAULT_BRANCH"
-          git merge --no-edit "upstream/$DEFAULT_BRANCH" -m "Auto-merge upstream changes" || {
-            echo "检测到代码冲突，请手动解决"
-            exit 1
-          }
 
-          git push origin HEAD
+          # 合并上游更新
+          if ! git merge --no-edit FETCH_HEAD -m "Auto-merge upstream changes"; then
+            echo "检测到代码冲突，请手动解决"
+            git merge --abort || true
+            exit 1
+          fi
+
+          # 推送到当前目标分支
+          git push origin "HEAD:${GITHUB_REF#refs/heads/}"
